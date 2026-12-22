@@ -49,6 +49,7 @@ const STARTUP_PAGES: &[(&str, &str)] = &[
     ("config", "Configuration"),
     ("keybinds", "Keybinds"),
     ("flows", "Flows"),
+    ("plugins", "Plugins"),
     ("omarchy", "Omarchy"),
     ("last", "Last page used"),
 ];

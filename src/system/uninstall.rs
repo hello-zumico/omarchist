@@ -10,6 +10,7 @@ use crate::system::bar_widget;
 use crate::system::config::hypr_setup;
 use crate::system::flows::{catalog, history, launcher, service, store};
 use crate::system::fs::write_atomic;
+use crate::system::notification_focus;
 use crate::system::omarchy_paths::user_hyprland_config_dir;
 
 /// One thing the uninstall will do, for the confirmation listing.
@@ -23,6 +24,8 @@ pub enum Step {
     BarWidget(PathBuf),
     /// Stop the automations service and delete its systemd unit.
     AutomationsService(PathBuf),
+    /// Stop the notification focus service and delete its systemd unit.
+    NotificationFocusService(PathBuf),
     /// Delete a flow's launcher entry, icon, startup hook, and file
     /// manager entry.
     FlowTriggers { id: String, name: String },
@@ -50,6 +53,10 @@ impl Step {
             Step::AutomationsService(path) => {
                 format!("Stop the automations service and delete {}", path.display())
             }
+            Step::NotificationFocusService(path) => format!(
+                "Stop the notification focus service and delete {}",
+                path.display()
+            ),
             Step::FlowTriggers { name, .. } => {
                 format!("Remove what starts the flow \"{name}\" (launcher, startup, file manager)")
             }
@@ -87,6 +94,11 @@ pub fn plan() -> Vec<Step> {
         && path.is_file()
     {
         steps.push(Step::AutomationsService(path));
+    }
+    if let Ok(path) = notification_focus::unit_path()
+        && path.is_file()
+    {
+        steps.push(Step::NotificationFocusService(path));
     }
     for flow in store::load_flows().unwrap_or_default() {
         if launcher::has_trigger_files(&flow.id) {
@@ -136,6 +148,7 @@ pub fn run(step: &Step) -> Result<()> {
             remove_dir(dir)
         }
         Step::AutomationsService(_) => service::disable(),
+        Step::NotificationFocusService(_) => notification_focus::disable(),
         Step::FlowTriggers { id, .. } => launcher::remove_triggers(id),
         Step::ConfigDir(dir) | Step::DataDir(dir) | Step::StateDir(dir) | Step::CacheDir(dir) => {
             remove_dir(dir)

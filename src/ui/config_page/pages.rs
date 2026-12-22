@@ -2460,7 +2460,7 @@ pub const OMARCHY_PAGES: &[PageDef] = &[
         title: "Notifications",
         icon: "icons/bell.svg",
         group: PageGroup::Omarchy,
-        description: "Do not disturb and crash reports",
+        description: "Do not disturb, clicks, and crash reports",
         groups: &[GroupDef {
             title: "Notifications",
             items: &[
@@ -2479,6 +2479,28 @@ pub const OMARCHY_PAGES: &[PageDef] = &[
                     },
                     "Do Not Disturb",
                     "Hold notifications instead of showing them"
+                ),
+                o_switch!(
+                    "notification-focus",
+                    Backing {
+                        read: Read::Command {
+                            argv: &[
+                                "systemctl",
+                                "--user",
+                                "--quiet",
+                                "is-enabled",
+                                "omarchist-notification-focus.service"
+                            ],
+                            parse: Parse::Succeeds,
+                            changes: Changes::Config("omarchist/settings.json"),
+                        },
+                        write: Write::Bool {
+                            on: &[&["omarchist", "notification-focus", "on"]],
+                            off: &[&["omarchist", "notification-focus", "off"]],
+                        },
+                    },
+                    "Bring Apps Forward on Click",
+                    "Clicking a notification switches to the window of the app that sent it"
                 ),
                 o_switch!(
                     "crash-capture",

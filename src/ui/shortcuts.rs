@@ -18,6 +18,7 @@ use crate::ui::focus::{self, dialog, tab_strip};
 use crate::ui::keybinds_page::keybinds_view::keybinds_nav;
 use crate::ui::keybinds_page::keystroke_input;
 use crate::ui::menu::app_menu;
+use crate::ui::plugins_page::plugins_nav;
 use crate::ui::sidebar_nav;
 use crate::ui::theme_edit_page::theme_edit_view as theme_edit;
 use crate::ui::themes_page::theme_grid;
@@ -65,6 +66,7 @@ pub const DIALOGS: &str = "Dialogs";
 pub const CONFIG: &str = "Configuration";
 pub const KEYBINDS: &str = "Keybinds";
 pub const FLOWS: &str = "Flows";
+pub const PLUGINS: &str = "Plugins";
 
 pub const SHORTCUTS: &[Shortcut] = &[
     // Global
@@ -102,6 +104,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
         None,
         GLOBAL,
         "Flows page"
+    ),
+    shortcut!(
+        "ctrl-5",
+        app_menu::NavigateToPlugins,
+        None,
+        GLOBAL,
+        "Plugins page"
     ),
     shortcut!("ctrl-,", app_menu::OpenSettings, None, GLOBAL, "Settings"),
     shortcut!("ctrl-n", app_menu::NewTheme, None, GLOBAL, "New theme"),
@@ -310,9 +319,23 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Show keyboard shortcuts"
     ),
     shortcut!(
+        "?",
+        focus::ShowShortcuts,
+        Some("KeybindsCategories"),
+        GLOBAL,
+        "Show keyboard shortcuts"
+    ),
+    shortcut!(
         "shift-?",
         focus::ShowShortcuts,
         Some("KeybindsFilters"),
+        GLOBAL,
+        "Show keyboard shortcuts"
+    ),
+    shortcut!(
+        "shift-?",
+        focus::ShowShortcuts,
+        Some("KeybindsCategories"),
         GLOBAL,
         "Show keyboard shortcuts"
     ),
@@ -776,6 +799,62 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Clear the search, then go to the table"
     ),
     shortcut!(
+        "up",
+        keybinds_nav::CategoryPrev,
+        Some("KeybindsCategories"),
+        KEYBINDS,
+        "Previous category"
+    ),
+    shortcut!(
+        "left",
+        keybinds_nav::CategoryPrev,
+        Some("KeybindsCategories"),
+        KEYBINDS,
+        "Previous category"
+    ),
+    shortcut!(
+        "down",
+        keybinds_nav::CategoryNext,
+        Some("KeybindsCategories"),
+        KEYBINDS,
+        "Next category"
+    ),
+    shortcut!(
+        "right",
+        keybinds_nav::CategoryNext,
+        Some("KeybindsCategories"),
+        KEYBINDS,
+        "Next category"
+    ),
+    shortcut!(
+        "home",
+        keybinds_nav::CategoryFirst,
+        Some("KeybindsCategories"),
+        KEYBINDS,
+        "First category"
+    ),
+    shortcut!(
+        "end",
+        keybinds_nav::CategoryLast,
+        Some("KeybindsCategories"),
+        KEYBINDS,
+        "Last category"
+    ),
+    shortcut!(
+        "enter",
+        keybinds_nav::FocusTable,
+        Some("KeybindsCategories"),
+        KEYBINDS,
+        "From the categories to the table"
+    ),
+    shortcut!(
+        "/",
+        keybinds_nav::FocusSearch,
+        Some("KeybindsCategories"),
+        KEYBINDS,
+        "Search"
+    ),
+    shortcut!(
         "left",
         keybinds_nav::FilterPrev,
         Some("KeybindsFilters"),
@@ -1228,6 +1307,49 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Some("FlowsGrid"),
         FLOWS,
         "Delete the selected flow"
+    ),
+    // Plugins page
+    shortcut!(
+        "ctrl-f",
+        plugins_nav::FocusSearch,
+        Some("PluginsPage"),
+        PLUGINS,
+        "Search plugins"
+    ),
+    shortcut!(
+        "escape",
+        plugins_nav::ClearSearch,
+        Some("PluginsSearch > Input"),
+        PLUGINS,
+        "Clear the plugin search"
+    ),
+    shortcut!(
+        "alt-1",
+        plugins_nav::SetFilter(0),
+        Some("PluginsPage"),
+        PLUGINS,
+        "Show all plugins"
+    ),
+    shortcut!(
+        "alt-2",
+        plugins_nav::SetFilter(1),
+        Some("PluginsPage"),
+        PLUGINS,
+        "Show installed plugins"
+    ),
+    shortcut!(
+        "left",
+        plugins_nav::FilterPrev,
+        Some("PluginsFilters"),
+        PLUGINS,
+        "Previous filter"
+    ),
+    shortcut!(
+        "right",
+        plugins_nav::FilterNext,
+        Some("PluginsFilters"),
+        PLUGINS,
+        "Next filter"
     ),
     // Flow editor
     shortcut!(

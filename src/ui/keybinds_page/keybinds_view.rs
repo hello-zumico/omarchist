@@ -17,12 +17,14 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::{InputEvent, InputState},
+    sidebar::{SidebarItem, SidebarMenuItem},
     table::{DataTable, TableDelegate, TableEvent, TableState},
     v_flex,
 };
 
 use crate::system::config::hypr_setup::HOOK_RESTORED_MESSAGE;
 use crate::system::hyprland_config::manager;
+use crate::system::keybinds::category::{Category, categorize};
 use crate::system::keybinds::chord::{Chord, ModMask};
 use crate::system::keybinds::conflicts::find_conflicts;
 use crate::system::keybinds::overrides::{KeybindOverrides, Override, restore_specs};
@@ -46,6 +48,8 @@ const KEY_CONTEXT: &str = "KeybindsPage";
 pub const SEARCH_CONTEXT: &str = "KeybindsSearch";
 /// Wraps the filter buttons: one tab stop, left/right cycle.
 pub const FILTERS_CONTEXT: &str = "KeybindsFilters";
+/// Wraps the category list: one tab stop, up/down move through it.
+pub const CATEGORIES_CONTEXT: &str = "KeybindsCategories";
 /// Wraps the table: row actions and Home/End/PageUp/PageDown.
 pub const TABLE_CONTEXT: &str = "KeybindsTable";
 /// Rows moved by PageUp/PageDown when the table has not reported its
@@ -66,6 +70,10 @@ pub mod keybinds_nav {
             CopySelectedCommand,
             FilterPrev,
             FilterNext,
+            CategoryPrev,
+            CategoryNext,
+            CategoryFirst,
+            CategoryLast,
             TableFirst,
             TableLast,
             TablePageUp,
@@ -158,6 +166,12 @@ pub struct KeybindsView {
     filter: KeybindFilter,
     /// The filter strip is one tab stop; left/right cycle the filter.
     filters_focus: FocusHandle,
+    /// `None` lists every category.
+    category: Option<Category>,
+    /// The category list is one tab stop; up/down move through it.
+    categories_focus: FocusHandle,
+    /// Rows and conflicts per entry of `category_entries()`.
+    category_counts: Vec<(usize, usize)>,
     loading: bool,
     error: Option<String>,
     /// The overrides file failed to parse: nothing may be saved over it.
@@ -244,6 +258,9 @@ impl KeybindsView {
             mods_query: None,
             filter: KeybindFilter::All,
             filters_focus: focus::tab_stop(cx),
+            category: None,
+            categories_focus: focus::tab_stop(cx),
+            category_counts: Vec::new(),
             loading: false,
             error: None,
             overrides_broken: false,
@@ -343,6 +360,28 @@ impl KeybindsView {
             self.filter = filter;
             self.rebuild_rows(cx);
         }
+    }
+
+    fn set_category(&mut self, category: Option<Category>, cx: &mut Context<Self>) {
+        if self.category != category {
+            self.category = category;
+            self.rebuild_rows(cx);
+        }
+    }
+
+    /// Moves the category selection to entry `ix` of `category_entries()`,
+    /// clamped to the list.
+    fn select_category(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let last = Category::ALL.len();
+        if let Some(entry) = category_entries().nth(ix.min(last)) {
+            self.set_category(entry, cx);
+        }
+    }
+
+    fn category_index(&self) -> usize {
+        category_entries()
+            .position(|entry| entry == self.category)
+            .unwrap_or(0)
     }
 
     fn toggle_chord_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -756,6 +795,7 @@ impl KeybindsView {
             }
         }
 
+        let categories = categorize(binds);
         let mut rows: Vec<KeybindRow> = binds
             .iter()
             .enumerate()
@@ -771,6 +811,7 @@ impl KeybindsView {
                     bind: bind.clone(),
                     kind,
                     override_ix,
+                    category: categories[ix],
                 })
             })
             .collect();
@@ -835,6 +876,7 @@ impl KeybindsView {
     /// Rows for overrides whose target Omarchy no longer ships, so they can
     /// be reset from the page.
     fn stale_rows(&self, binds: &[Keybind]) -> Vec<KeybindRow> {
+        let categories = categorize(binds);
         self.overrides
             .stale(binds)
             .into_iter()
@@ -846,6 +888,10 @@ impl KeybindsView {
                     Some(("lua", expr)) => Dispatcher::Lua(expr.to_string()),
                     _ => Dispatcher::Function,
                 };
+                let category = binds
+                    .iter()
+                    .position(|b| b.origin == Origin::Default && b.label() == target.description)
+                    .map_or(Category::Custom, |i| categories[i]);
                 Some(KeybindRow {
                     bind: Keybind {
                         seq: u32::MAX,
@@ -862,6 +908,7 @@ impl KeybindsView {
                     override_ix: Some(ix),
                     conflict: false,
                     conflicts_with: Vec::new(),
+                    category,
                 })
             })
             .collect()
@@ -880,13 +927,31 @@ impl KeybindsView {
 
         let query = self.search.read(cx).value().to_string();
         let filter = self.filter;
+        self.category_counts = category_entries()
+            .map(|entry| {
+                let in_entry = |r: &&KeybindRow| entry.is_none_or(|c| r.category == c);
+                (
+                    all.iter()
+                        .filter(in_entry)
+                        .filter(|r| filter.accepts(r))
+                        .count(),
+                    all.iter().filter(in_entry).filter(|r| r.conflict).count(),
+                )
+            })
+            .collect();
+        let category = self.category;
         let mut rows: Vec<(u32, KeybindRow)> = all
             .into_iter()
             .filter(|row| filter.accepts(row))
+            .filter(|row| category.is_none_or(|c| row.category == c))
             .filter(|row| self.matches_chord_query(row))
             .filter_map(|row| score(&query, &row.bind).map(|s| (s, row)))
             .collect();
-        if !query.trim().is_empty() {
+        if query.trim().is_empty() {
+            rows.sort_by_cached_key(|(_, row)| {
+                (row.bind.label().to_lowercase(), row.bind.chord.to_string())
+            });
+        } else {
             rows.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         }
         let rows: Vec<KeybindRow> = rows.into_iter().map(|(_, row)| row).collect();
@@ -916,6 +981,123 @@ impl KeybindsView {
             self.reselect_pending(cx);
         }
         cx.notify();
+    }
+
+    /// The category list: a column beside the table, or a wrapping row of
+    /// buttons above it when the window is too narrow for both.
+    fn render_categories(
+        &self,
+        beside: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focused = self.categories_focus.is_focused(window);
+        let ring = focus::focus_border(focused, cx.theme().transparent, cx);
+        let current = self.category_index();
+        let container = div()
+            .id("kb-categories")
+            .key_context(CATEGORIES_CONTEXT)
+            .track_focus(&self.categories_focus)
+            .on_action(cx.listener(|this, _: &CategoryPrev, _, cx| {
+                this.select_category(this.category_index().saturating_sub(1), cx);
+            }))
+            .on_action(cx.listener(|this, _: &CategoryNext, _, cx| {
+                this.select_category(this.category_index() + 1, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CategoryFirst, _, cx| {
+                this.select_category(0, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CategoryLast, _, cx| {
+                this.select_category(usize::MAX, cx);
+            }))
+            .rounded(cx.theme().radius)
+            .border_1()
+            .border_color(ring)
+            .cursor_pointer();
+
+        let entries: Vec<(usize, Option<Category>, usize, usize)> = category_entries()
+            .enumerate()
+            .map(|(ix, entry)| {
+                let (rows, conflicts) = self.category_counts.get(ix).copied().unwrap_or_default();
+                (ix, entry, rows, conflicts)
+            })
+            .collect();
+        let label_of = |entry: Option<Category>| entry.map_or("All", Category::label);
+
+        if !beside {
+            return container
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap_1()
+                .p_0p5()
+                .children(entries.into_iter().map(|(ix, entry, rows, conflicts)| {
+                    let label = if conflicts > 0 {
+                        format!("{} {rows} · {conflicts}!", label_of(entry))
+                    } else {
+                        format!("{} {rows}", label_of(entry))
+                    };
+                    let button = Button::new(("kb-category", ix))
+                        .label(label)
+                        .small()
+                        .tab_stop(false)
+                        .cursor_pointer();
+                    let button = if ix == current {
+                        button.primary()
+                    } else {
+                        button.ghost()
+                    };
+                    button.on_click(cx.listener(move |this, _, window, cx| {
+                        this.categories_focus.focus(window, cx);
+                        this.set_category(entry, cx);
+                    }))
+                }))
+                .into_any_element();
+        }
+
+        let muted = cx.theme().muted_foreground;
+        let danger = cx.theme().danger;
+        let items: Vec<AnyElement> = entries
+            .into_iter()
+            .map(|(ix, entry, rows, conflicts)| {
+                SidebarMenuItem::new(label_of(entry))
+                    .active(ix == current)
+                    .suffix(move |_, _| {
+                        h_flex()
+                            .gap_1()
+                            .text_xs()
+                            .when(conflicts > 0, |this| {
+                                this.child(div().text_color(danger).child(format!(
+                                    "{conflicts} conflict{}",
+                                    if conflicts == 1 { "" } else { "s" }
+                                )))
+                            })
+                            .child(div().text_color(muted).child(rows.to_string()))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.categories_focus.focus(window, cx);
+                        this.set_category(entry, cx);
+                    }))
+                    .render(("kb-category-item", ix), window, cx)
+                    .into_any_element()
+            })
+            .collect();
+        container
+            .flex()
+            .flex_col()
+            .w(px(CATEGORIES_WIDTH))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .gap_1()
+            .p_0p5()
+            .children(items)
+            .into_any_element()
+    }
+
+    /// Whether the category list fits beside the table.
+    fn categories_beside(window: &Window) -> bool {
+        window.viewport_size().width >= px(CATEGORIES_BESIDE_MIN)
     }
 
     fn render_filters(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1052,7 +1234,13 @@ impl KeybindsView {
         } else {
             px(255.)
         };
-        let available = (window.viewport_size().width - sidebar - px(48.)).min(px(PAGE_WIDTH));
+        let categories = if Self::categories_beside(window) {
+            px(CATEGORIES_WIDTH + 12.)
+        } else {
+            px(0.)
+        };
+        let available =
+            (window.viewport_size().width - sidebar - px(48.)).min(px(PAGE_WIDTH)) - categories;
         self.table.update(cx, |table, cx| {
             if table.delegate_mut().fit_width(available) {
                 // Rebuilds the column groups: the count may have changed.
@@ -1065,6 +1253,15 @@ impl KeybindsView {
 /// The page is centred and never wider than this, so the table's rows stay
 /// readable on a wide screen.
 const PAGE_WIDTH: f32 = 1400.;
+/// The category list's width when it stands beside the table.
+const CATEGORIES_WIDTH: f32 = 230.;
+/// Below this window width the category list wraps above the table.
+const CATEGORIES_BESIDE_MIN: f32 = 900.;
+
+/// The category list's entries: every category (`None`), then each one.
+fn category_entries() -> impl Iterator<Item = Option<Category>> {
+    std::iter::once(None).chain(Category::ALL.into_iter().map(Some))
+}
 
 impl Render for KeybindsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1224,14 +1421,29 @@ impl Render for KeybindsView {
                             ),
                     )
                     .children(self.render_notice(cx))
-                    .child(
-                        div()
+                    .child({
+                        let beside = Self::categories_beside(window);
+                        let categories = self.render_categories(beside, window, cx);
+                        let table = div()
                             .key_context(TABLE_CONTEXT)
                             .flex_1()
                             .min_h_0()
+                            .min_w_0()
                             .w_full()
-                            .child(DataTable::new(&self.table).stripe(true).bordered(true)),
-                    )
+                            .child(DataTable::new(&self.table).stripe(true).bordered(true));
+                        // Not `h_flex`: its `items_center` would stop the table
+                        // from filling the row height.
+                        div()
+                            .flex()
+                            .when(beside, |this| this.flex_row())
+                            .when(!beside, |this| this.flex_col())
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .gap_3()
+                            .child(categories)
+                            .child(table)
+                    })
                     .child(self.render_footer(cx)),
             )
     }

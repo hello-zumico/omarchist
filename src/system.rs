@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod backup;
 pub mod bar_widget;
 pub mod binary;
 pub mod config;
@@ -7,10 +8,12 @@ pub mod fs;
 pub mod hyprland_config;
 pub mod instance;
 pub mod keybinds;
+pub mod notification_focus;
 pub mod notify;
 pub mod omarchy;
 pub mod omarchy_paths;
 pub mod omarchy_settings;
+pub mod plugin_marketplace;
 pub mod settings_watch;
 pub mod software_catalog;
 pub mod themes;

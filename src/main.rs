@@ -1,4 +1,4 @@
-use gpui::{App, AppContext, WindowOptions};
+use gpui::{App, AppContext, Bounds, WindowBounds, WindowOptions, point, px, size};
 use gpui_component::{Root, TitleBar};
 use omarchist::cli::{CliArgs, ViewOption};
 use omarchist::system::config::config_setup;
@@ -21,6 +21,7 @@ fn cli_args_to_active_page(args: &CliArgs, settings: &config_setup::SettingsSche
         Some(ViewOption::Config) => ActivePage::Configuration,
         Some(ViewOption::Keybinds) => ActivePage::Keybinds,
         Some(ViewOption::Flows) => ActivePage::Flows,
+        Some(ViewOption::Plugins) => ActivePage::Plugins,
         Some(ViewOption::About) => ActivePage::About,
         Some(ViewOption::Omarchy) => ActivePage::Omarchy,
         Some(ViewOption::Themes) => {
@@ -49,6 +50,173 @@ fn set_theme_mode(mode: &str, cx: &mut App) {
     }
     ui_theme_watcher::apply_ui_theme(cx);
     cx.refresh_windows();
+}
+
+fn fit_saved_bounds(
+    bounds: Bounds<gpui::Pixels>,
+    visible: Bounds<gpui::Pixels>,
+) -> Bounds<gpui::Pixels> {
+    let width = bounds.size.width.as_f32().min(visible.size.width.as_f32());
+    let height = bounds
+        .size
+        .height
+        .as_f32()
+        .min(visible.size.height.as_f32());
+    let margin_x = 48.0_f32.min(visible.size.width.as_f32() / 2.0);
+    let margin_y = 48.0_f32.min(visible.size.height.as_f32() / 2.0);
+    let min_x = visible.origin.x.as_f32() - width + margin_x;
+    let max_x = visible.origin.x.as_f32() + visible.size.width.as_f32() - margin_x;
+    let min_y = visible.origin.y.as_f32();
+    let max_y = visible.origin.y.as_f32() + visible.size.height.as_f32() - margin_y;
+    let x = if width >= visible.size.width.as_f32() {
+        visible.origin.x.as_f32()
+    } else {
+        bounds.origin.x.as_f32().clamp(min_x, max_x)
+    };
+    let y = if height >= visible.size.height.as_f32() {
+        visible.origin.y.as_f32()
+    } else {
+        bounds.origin.y.as_f32().clamp(min_y, max_y)
+    };
+
+    Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+}
+
+fn restored_window_geometry(
+    metadata: &config_setup::Metadata,
+    cx: &App,
+) -> Option<config_setup::WindowGeometry> {
+    let mut geometry = metadata.window_geometry.clone()?;
+    if !geometry.is_valid() {
+        return None;
+    }
+    if let Some(display) = cx.primary_display() {
+        let bounds = fit_saved_bounds(
+            Bounds::new(
+                point(px(geometry.x), px(geometry.y)),
+                size(px(geometry.width), px(geometry.height)),
+            ),
+            display.visible_bounds(),
+        );
+        geometry.x = bounds.origin.x.as_f32();
+        geometry.y = bounds.origin.y.as_f32();
+        geometry.width = bounds.size.width.as_f32();
+        geometry.height = bounds.size.height.as_f32();
+    }
+    Some(geometry)
+}
+
+fn saved_window_bounds(geometry: Option<&config_setup::WindowGeometry>) -> Option<WindowBounds> {
+    let geometry = geometry?;
+    let bounds = Bounds::new(
+        point(px(geometry.x), px(geometry.y)),
+        size(px(geometry.width), px(geometry.height)),
+    );
+    match geometry.mode.as_str() {
+        "maximized" => Some(WindowBounds::Maximized(bounds)),
+        "fullscreen" => Some(WindowBounds::Fullscreen(bounds)),
+        _ => Some(WindowBounds::Windowed(bounds)),
+    }
+}
+
+fn client_window_geometry(client: &serde_json::Value) -> Option<config_setup::WindowGeometry> {
+    let at = client.get("at")?.as_array()?;
+    let size = client.get("size")?.as_array()?;
+    let mode = match client.get("fullscreen").and_then(|value| value.as_i64()) {
+        Some(1) => "maximized",
+        Some(2) => "fullscreen",
+        _ => "windowed",
+    };
+    Some(config_setup::WindowGeometry {
+        mode: mode.into(),
+        floating: client
+            .get("floating")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false),
+        x: at.first()?.as_f64()? as f32,
+        y: at.get(1)?.as_f64()? as f32,
+        width: size.first()?.as_f64()? as f32,
+        height: size.get(1)?.as_f64()? as f32,
+    })
+}
+
+fn compositor_window(app_id: &str) -> Option<(String, config_setup::WindowGeometry)> {
+    let output = std::process::Command::new("hyprctl")
+        .args(["-j", "clients"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let clients: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    clients.as_array()?.iter().find_map(|client| {
+        let class_matches = client.get("class").and_then(|value| value.as_str()) == Some(app_id);
+        let initial_class_matches =
+            client.get("initialClass").and_then(|value| value.as_str()) == Some(app_id);
+        let address = client.get("address").and_then(|value| value.as_str());
+        (class_matches || initial_class_matches)
+            .then(|| {
+                address.and_then(|address| {
+                    client_window_geometry(client).map(|geometry| (address.into(), geometry))
+                })
+            })
+            .flatten()
+    })
+}
+
+fn compositor_window_geometry(app_id: &str) -> Option<config_setup::WindowGeometry> {
+    compositor_window(app_id).map(|(_, geometry)| geometry)
+}
+
+fn restore_compositor_geometry(app_id: &str, geometry: &config_setup::WindowGeometry) {
+    let Some((address, _)) = compositor_window(app_id) else {
+        return;
+    };
+    let eval = if geometry.floating {
+        format!(
+            "local w = \"address:{address}\"; \
+             hl.dispatch(hl.dsp.window.float({{ window = w, action = \"on\" }})); \
+             hl.dispatch(hl.dsp.window.resize({{ window = w, x = {width:.0}, y = {height:.0} }})); \
+             hl.dispatch(hl.dsp.window.move({{ window = w, x = {x:.0}, y = {y:.0} }}))",
+            address = address,
+            x = geometry.x,
+            y = geometry.y,
+            width = geometry.width,
+            height = geometry.height,
+        )
+    } else {
+        let state = match geometry.mode.as_str() {
+            "maximized" => 1,
+            "fullscreen" => 2,
+            _ => return,
+        };
+        format!(
+            "local w = \"address:{address}\"; \
+             hl.dispatch(hl.dsp.window.fullscreen_state({{ window = w, internal = {state}, client = {state} }}))",
+            address = address,
+            state = state,
+        )
+    };
+    if let Err(e) = std::process::Command::new("hyprctl")
+        .arg("eval")
+        .arg(eval)
+        .output()
+    {
+        eprintln!("Failed to restore the window geometry: {e}");
+    }
+}
+
+fn remember_compositor_geometry(
+    state: &std::rc::Rc<std::cell::RefCell<Option<config_setup::WindowGeometry>>>,
+    geometry: config_setup::WindowGeometry,
+) {
+    if state.borrow().as_ref() == Some(&geometry) {
+        return;
+    }
+    *state.borrow_mut() = Some(geometry.clone());
+    if let Err(e) = config_setup::remember_window_geometry(geometry) {
+        eprintln!("Failed to save the window geometry: {e}");
+    }
 }
 
 /// Answers other launches over the instance socket: brings the window
@@ -163,6 +331,8 @@ fn main() -> ExitCode {
             }
         });
         let initial_page = cli_args_to_active_page(&cli_args, &settings);
+        let restore_geometry = restored_window_geometry(&settings.metadata, cx);
+        let window_bounds = saved_window_bounds(restore_geometry.as_ref());
 
         // On anything but Quattro the Hyprland hook and the bar plugin
         // would only damage a config they do not understand; the window
@@ -216,6 +386,11 @@ fn main() -> ExitCode {
             if let Err(e) = omarchist::system::flows::service::refresh() {
                 eprintln!("Failed to refresh the automations service: {e}");
             }
+            let focus_on_click =
+                omarchist::system::config::config_setup::settings().focus_on_notification_click;
+            if let Err(e) = omarchist::system::notification_focus::refresh(focus_on_click) {
+                eprintln!("Failed to refresh the notification focus service: {e}");
+            }
         });
         gpui_component::init(cx);
         omarchist::ui::toasts::install(cx);
@@ -260,7 +435,17 @@ fn main() -> ExitCode {
         // socket is removed on quit so the next launch opens its own window.
         omarchist::system::keybinds::submap::install_panic_hook();
         std::thread::spawn(omarchist::system::keybinds::submap::reset_on_startup);
-        cx.on_app_quit(|_cx| {
+        let remembered_window_geometry = std::rc::Rc::new(std::cell::RefCell::new(
+            None::<config_setup::WindowGeometry>,
+        ));
+        let quit_window_geometry = remembered_window_geometry.clone();
+        cx.on_app_quit(move |_cx| {
+            let geometry = quit_window_geometry.borrow().clone();
+            if let Some(geometry) = geometry
+                && let Err(e) = config_setup::remember_window_geometry(geometry)
+            {
+                eprintln!("Failed to save the window geometry: {e}");
+            }
             omarchist::system::keybinds::submap::leave_recording_submap();
             instance::remove_socket();
             async {}
@@ -270,17 +455,18 @@ fn main() -> ExitCode {
         // Every app shortcut comes from the shortcuts table.
         cx.bind_keys(omarchist::ui::shortcuts::key_bindings());
 
+        let observed_window_geometry = remembered_window_geometry.clone();
         cx.spawn(async move |cx| {
+            let app_id = std::env::var("OMARCHIST_APP_ID").unwrap_or_else(|_| "omarchist".into());
             let window_options = WindowOptions {
+                window_bounds,
                 titlebar: Some(TitleBar::title_bar_options()),
                 focus: true,
                 show: true,
                 // The headless test harness runs a second, sandboxed
                 // instance under a class of its own, so its window rules
                 // and keys never reach the user's window.
-                app_id: Some(
-                    std::env::var("OMARCHIST_APP_ID").unwrap_or_else(|_| "omarchist".into()),
-                ),
+                app_id: Some(app_id.clone()),
                 ..Default::default()
             };
             let window_handle = cx.open_window(window_options, |window, cx| {
@@ -293,6 +479,50 @@ fn main() -> ExitCode {
                 main_view.update(cx, |view, cx| {
                     view.watch_runs(cx);
                     view.watch_settings(window, cx);
+
+                    let observer_geometry = observed_window_geometry.clone();
+                    let bounds_app_id = app_id.clone();
+                    let persist_pending = std::rc::Rc::new(std::cell::Cell::new(false));
+                    cx.observe_window_bounds(window, move |_, _window, cx| {
+                        if persist_pending.replace(true) {
+                            return;
+                        }
+                        let observer_geometry = observer_geometry.clone();
+                        let persist_pending = persist_pending.clone();
+                        let app_id = bounds_app_id.clone();
+                        cx.spawn(async move |_view, cx| {
+                            smol::Timer::after(std::time::Duration::from_millis(500)).await;
+                            let geometry = cx
+                                .background_spawn(
+                                    async move { compositor_window_geometry(&app_id) },
+                                )
+                                .await;
+                            persist_pending.set(false);
+                            if let Some(geometry) = geometry {
+                                remember_compositor_geometry(&observer_geometry, geometry);
+                            }
+                        })
+                        .detach();
+                    })
+                    .detach();
+
+                    let periodic_geometry = observed_window_geometry.clone();
+                    let periodic_app_id = app_id.clone();
+                    cx.spawn(async move |_view, cx| {
+                        loop {
+                            smol::Timer::after(std::time::Duration::from_secs(2)).await;
+                            let geometry = cx
+                                .background_spawn({
+                                    let app_id = periodic_app_id.clone();
+                                    async move { compositor_window_geometry(&app_id) }
+                                })
+                                .await;
+                            if let Some(geometry) = geometry {
+                                remember_compositor_geometry(&periodic_geometry, geometry);
+                            }
+                        }
+                    })
+                    .detach();
                 });
                 cx.new(|cx| Root::new(main_view, window, cx))
             })?;
@@ -301,9 +531,54 @@ fn main() -> ExitCode {
                 window.activate_window();
             })?;
 
+            if let Some(geometry) = restore_geometry.filter(|geometry| geometry.is_valid()) {
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(600));
+                    restore_compositor_geometry(&app_id, &geometry);
+                });
+            }
+
             Ok::<_, anyhow::Error>(())
         })
         .detach();
     });
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compositor_client_geometry_records_the_live_rect_and_mode() {
+        let client = serde_json::json!({
+            "at": [100, 100],
+            "size": [900, 600],
+            "fullscreen": 1,
+            "floating": true
+        });
+        assert_eq!(
+            client_window_geometry(&client),
+            Some(config_setup::WindowGeometry {
+                mode: "maximized".into(),
+                floating: true,
+                x: 100.0,
+                y: 100.0,
+                width: 900.0,
+                height: 600.0,
+            })
+        );
+    }
+
+    #[test]
+    fn saved_bounds_are_clamped_back_onto_a_changed_display() {
+        let saved = Bounds::new(point(px(5000.0), px(-400.0)), size(px(2400.0), px(1400.0)));
+        let visible = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        let fitted = fit_saved_bounds(saved, visible);
+
+        assert_eq!(fitted.size.width.as_f32(), 1920.0);
+        assert_eq!(fitted.size.height.as_f32(), 1080.0);
+        assert_eq!(fitted.origin.x.as_f32(), 0.0);
+        assert_eq!(fitted.origin.y.as_f32(), 0.0);
+    }
 }

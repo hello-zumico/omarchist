@@ -70,6 +70,11 @@ fn groups() -> Vec<Group> {
                     app_menu::NavigateToFlows,
                 ),
                 entry(
+                    "Plugins",
+                    &["page", "marketplace", "extensions", "widgets"],
+                    app_menu::NavigateToPlugins,
+                ),
+                entry(
                     "Omarchy",
                     &["page", "update", "release notes"],
                     app_menu::NavigateToOmarchy,
@@ -78,6 +83,16 @@ fn groups() -> Vec<Group> {
                     "Settings",
                     &["preferences", "options"],
                     app_menu::OpenSettings,
+                ),
+                entry(
+                    "Export settings…",
+                    &["backup", "save", "file"],
+                    app_menu::ExportBackup,
+                ),
+                entry(
+                    "Import settings…",
+                    &["backup", "restore", "load", "file"],
+                    app_menu::ImportBackup,
                 ),
                 entry("About", &["page", "version"], app_menu::NavigateToAbout),
             ],

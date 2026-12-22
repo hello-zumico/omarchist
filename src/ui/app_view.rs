@@ -14,6 +14,7 @@ use crate::ui::menu::title_bar::MainTitleBar;
 use crate::ui::notify;
 use crate::ui::omarchy_page::omarchy_view::OmarchyView;
 use crate::ui::palette::Area;
+use crate::ui::plugins_page::PluginsPage;
 use crate::ui::sidebar_nav;
 use crate::ui::theme_edit_page::theme_edit_view::ThemeEditPage;
 use crate::ui::themes_page::themes_view::ThemesPage;
@@ -35,12 +36,13 @@ const KEY_CONTEXT: &str = "MainWindow";
 const SIDEBAR_CONTEXT: &str = "Sidebar";
 
 /// Sidebar entries in display order: label, icon, page.
-const SIDEBAR_ITEMS: [(&str, &str); 5] = [
+const SIDEBAR_ITEMS: [(&str, &str); 6] = [
     ("Dashboard", "ctrl-0"),
     ("Themes", "ctrl-1"),
     ("Configuration", "ctrl-2"),
     ("Keybinds", "ctrl-3"),
     ("Flows", "ctrl-4"),
+    ("Plugins", "ctrl-5"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +67,8 @@ pub enum ActivePage {
     /// The editor on the saved flow with this id, holding the steps of a
     /// newer catalog version, not yet saved.
     FlowUpdate(String, Box<Imported>),
+    /// The Omarchy plugin marketplace and installed plugin state.
+    Plugins,
     About,
     Omarchy,
 }
@@ -85,6 +89,7 @@ impl ActivePage {
             | ActivePage::FlowUpdate(..)
             | ActivePage::FlowTemplates
             | ActivePage::FlowCatalog => "flows",
+            ActivePage::Plugins => "plugins",
             ActivePage::About => "about",
             ActivePage::Omarchy => "omarchy",
         }
@@ -97,6 +102,7 @@ impl ActivePage {
             "config" => ActivePage::Configuration,
             "keybinds" => ActivePage::Keybinds,
             "flows" => ActivePage::Flows,
+            "plugins" => ActivePage::Plugins,
             "about" => ActivePage::About,
             "omarchy" => ActivePage::Omarchy,
             _ => return None,
@@ -135,6 +141,8 @@ pub struct MainWindowView {
     flow_templates_view: Option<Entity<TemplatesView>>,
     flow_catalog_root: Option<AnyView>,
     flow_catalog_view: Option<Entity<CatalogView>>,
+    plugins_root: Option<AnyView>,
+    plugins_view: Option<Entity<PluginsPage>>,
     about_root: Option<AnyView>,
     about_view: Option<Entity<AboutView>>,
     omarchy_root: Option<AnyView>,
@@ -194,6 +202,8 @@ impl MainWindowView {
             flow_templates_view: None,
             flow_catalog_root: None,
             flow_catalog_view: None,
+            plugins_root: None,
+            plugins_view: None,
             about_root: None,
             about_view: None,
             omarchy_root: None,
@@ -316,6 +326,7 @@ impl MainWindowView {
             | ActivePage::FlowUpdate(..)
             | ActivePage::FlowTemplates
             | ActivePage::FlowCatalog => Some(4),
+            ActivePage::Plugins => Some(5),
             ActivePage::About | ActivePage::Omarchy => None,
         }
     }
@@ -375,6 +386,16 @@ impl MainWindowView {
                     let view = cx.new(|cx| CatalogView::new(window, cx));
                     self.flow_catalog_root = Some(view.clone().into());
                     self.flow_catalog_view = Some(view);
+                }
+            },
+            ActivePage::Plugins => match &self.plugins_view {
+                // Installed state can change through Omarchy's CLI while the
+                // app runs, so every visit checks it again.
+                Some(view) => view.update(cx, |view, cx| view.refresh(window, cx)),
+                None => {
+                    let view = cx.new(|cx| PluginsPage::new(window, cx));
+                    self.plugins_root = Some(view.clone().into());
+                    self.plugins_view = Some(view);
                 }
             },
             ActivePage::Flows => {
@@ -595,6 +616,11 @@ impl MainWindowView {
                     view.update(cx, |v, cx| v.focus_entry(window, cx));
                 }
             }
+            ActivePage::Plugins => {
+                if let Some(view) = &self.plugins_view {
+                    view.update(cx, |v, cx| v.focus_entry(window, cx));
+                }
+            }
             ActivePage::FlowEdit(_)
             | ActivePage::FlowNew(_)
             | ActivePage::FlowImport(_)
@@ -637,6 +663,11 @@ impl MainWindowView {
             ActivePage::FlowCatalog => {
                 if let Some(view) = &self.flow_catalog_view {
                     view.update(cx, |view, cx| view.refresh(cx));
+                }
+            }
+            ActivePage::Plugins => {
+                if let Some(view) = &self.plugins_view {
+                    view.update(cx, |view, cx| view.refresh(window, cx));
                 }
             }
             ActivePage::Flows
@@ -765,6 +796,10 @@ impl MainWindowView {
                 .flow_catalog_root
                 .clone()
                 .unwrap_or_else(|| self.themes_root.clone()),
+            ActivePage::Plugins => self
+                .plugins_root
+                .clone()
+                .unwrap_or_else(|| self.themes_root.clone()),
             ActivePage::About => self
                 .about_root
                 .clone()
@@ -793,6 +828,7 @@ impl MainWindowView {
                 ActivePage::Flows,
             ) => true,
             (ActivePage::FlowTemplates | ActivePage::FlowCatalog, ActivePage::Flows) => true,
+            (ActivePage::Plugins, ActivePage::Plugins) => true,
             (ActivePage::About, ActivePage::About) => true,
             (ActivePage::Omarchy, ActivePage::Omarchy) => true,
             _ => false,
@@ -805,7 +841,8 @@ impl MainWindowView {
             1 => ActivePage::Themes,
             2 => ActivePage::Configuration,
             3 => ActivePage::Keybinds,
-            _ => ActivePage::Flows,
+            4 => ActivePage::Flows,
+            _ => ActivePage::Plugins,
         }
     }
 
@@ -882,9 +919,13 @@ impl MainWindowView {
                 Icon::new(Icon::empty()).path("icons/keyboard.svg"),
                 Area::Keybinds,
             ),
-            _ => (
+            4 => (
                 Icon::new(Icon::empty()).path("icons/workflow.svg"),
                 Area::Flows,
+            ),
+            _ => (
+                Icon::new(Icon::empty()).path("icons/plug.svg"),
+                Area::Omarchy,
             ),
         };
         let icon = icon.text_color(area.accent(cx));
@@ -1066,6 +1107,11 @@ impl Render for MainWindowView {
                     this.navigate_to(ActivePage::Flows, window, cx);
                 },
             ))
+            .on_action(cx.listener(
+                |this, _: &crate::ui::menu::app_menu::NavigateToPlugins, window, cx| {
+                    this.navigate_to(ActivePage::Plugins, window, cx);
+                },
+            ))
             // Title-bar menus and palette commands that act on a page
             .on_action(cx.listener(
                 |this, _: &crate::ui::menu::app_menu::NewKeybind, window, cx| {
@@ -1100,6 +1146,20 @@ impl Render for MainWindowView {
                     import_flow_from_dialog(window, cx);
                 }),
             )
+            .on_action(cx.listener(
+                |_, _: &crate::ui::menu::app_menu::ExportBackup, window, cx| {
+                    if !dialog_open(window, cx) {
+                        crate::ui::backup_ui::export_backup(window, cx);
+                    }
+                },
+            ))
+            .on_action(cx.listener(
+                |_, _: &crate::ui::menu::app_menu::ImportBackup, window, cx| {
+                    if !dialog_open(window, cx) {
+                        crate::ui::backup_ui::import_backup_from_dialog(window, cx);
+                    }
+                },
+            ))
             .on_action(cx.listener(
                 |this, action: &crate::ui::menu::app_menu::RunFlow, window, cx| {
                     this.run_flow(action.0.clone(), window, cx);

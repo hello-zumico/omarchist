@@ -1,6 +1,7 @@
 pub mod about_page;
 pub mod app_events;
 pub mod app_view;
+pub mod backup_ui;
 pub mod color_utils;
 pub mod config_page;
 pub mod dashboard_page;
@@ -15,6 +16,7 @@ pub mod menu;
 pub mod notify;
 pub mod omarchy_page;
 pub mod palette;
+pub mod plugins_page;
 pub mod shortcuts;
 pub mod sidebar_nav;
 pub mod text;

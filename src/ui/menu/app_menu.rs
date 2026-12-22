@@ -20,12 +20,15 @@ actions!(
         NavigateToConfig,
         NavigateToKeybinds,
         NavigateToFlows,
+        NavigateToPlugins,
         // Title-bar menus and the command palette
         NewKeybind,
         NewFlow,
         NewFlowFromTemplate,
         OpenCatalog,
         ImportFlow,
+        ExportBackup,
+        ImportBackup,
         // Theme edit actions
         ThemeEditNextTab,
         ThemeEditPrevTab,

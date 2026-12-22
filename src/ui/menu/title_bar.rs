@@ -66,6 +66,8 @@ impl Render for MainTitleBar {
                                     .menu("Keyboard shortcuts", Box::new(crate::ui::focus::ShowShortcuts))
                                     .separator()
                                     .menu("Settings", Box::new(super::app_menu::OpenSettings))
+                                    .menu("Export settings…", Box::new(super::app_menu::ExportBackup))
+                                    .menu("Import settings…", Box::new(super::app_menu::ImportBackup))
                                     .menu("About", Box::new(super::app_menu::NavigateToAbout))
                                     .separator()
                                     .menu("Quit", Box::new(super::app_menu::Quit))
@@ -124,6 +126,18 @@ impl Render for MainTitleBar {
                                             )
                                         })
                                     })
+                            }),
+                    )
+                    .child(
+                        Button::new("plugins-menu")
+                            .label("Plugins")
+                            .small()
+                            .compact()
+                            .ghost()
+                            .cursor_pointer()
+                            .tooltip("Open Plugins")
+                            .on_click(|_, _, cx| {
+                                emit(cx, AppEvent::Navigate(ActivePage::Plugins));
                             }),
                     ),
             )

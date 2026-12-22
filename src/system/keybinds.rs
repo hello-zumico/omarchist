@@ -14,6 +14,7 @@
 // and rendered into the write-only `~/.config/hypr/omarchist.lua`, which
 // Omarchy loads after the user's own files, so it wins.
 pub mod action;
+pub mod category;
 pub mod chord;
 pub mod conflicts;
 pub mod keymap;

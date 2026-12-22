@@ -359,6 +359,7 @@ print("user noise")
 o.bind("SUPER + K", "Keybindings", "omarchy-menu-keybindings")
 o.bind("SUPER + W", "Close window", hl.dsp.window.close())
 o.bind("SUPER + 1", "Workspace 1", hl.dsp.focus({{ workspace = "1" }}))
+if #hl.get_windows({{ tag = "floated" }}) > 0 or hl.get_active_monitor() then error("getters") end
 hl.bind("F9", function() end, {{ description = "Zoom", release = true }})
 hl.bind("XF86AudioMute", hl.dsp.exec_cmd("mute"), {{ description = "Mute", locked = true }})
 hl.unbind("SUPER + K")

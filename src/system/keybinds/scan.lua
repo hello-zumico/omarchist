@@ -292,10 +292,16 @@ hl = setmetatable({
   -- Getters (hl.get_config, hl.get_active_monitor, ...) answer nil, as they
   -- do in Hyprland when nothing matches, so config code that inspects the
   -- result takes its "absent" branch instead of comparing a table with a
-  -- number. Everything else (hl.on, hl.env, hl.monitor...) is a noop.
+  -- number. List getters (hl.get_windows, hl.get_monitors, ...) answer an
+  -- empty list, so `#hl.get_windows(..)` counts nothing instead of failing.
+  -- Everything else (hl.on, hl.env, hl.monitor...) is a noop.
   __index = function(_, key)
     if type(key) == "string" and key:sub(1, 4) == "get_" then
+      local is_list = key:sub(-1) == "s"
       return function()
+        if is_list then
+          return {}
+        end
         return nil
       end
     end

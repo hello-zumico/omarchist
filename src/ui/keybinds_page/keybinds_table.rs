@@ -12,6 +12,7 @@ use gpui_component::{
 };
 
 use crate::system::flows::StepKind;
+use crate::system::keybinds::category::Category;
 use crate::system::keybinds::{Keybind, Origin};
 use crate::ui::explain::explain;
 use crate::ui::flows_page::step_summary::SummaryContext;
@@ -48,6 +49,8 @@ pub struct KeybindRow {
     pub conflict: bool,
     /// Descriptions of the other binds on this chord, for the tooltip.
     pub conflicts_with: Vec<String>,
+    /// The category tab the row is listed under.
+    pub category: Category,
 }
 
 impl KeybindRow {

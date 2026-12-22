@@ -49,6 +49,7 @@ pub enum ViewOption {
     Config,
     Keybinds,
     Flows,
+    Plugins,
 }
 
 impl ViewOption {
@@ -60,6 +61,7 @@ impl ViewOption {
             ViewOption::Config => "config",
             ViewOption::Keybinds => "keybinds",
             ViewOption::Flows => "flows",
+            ViewOption::Plugins => "plugins",
             ViewOption::Settings => "settings",
             ViewOption::About => "about",
             ViewOption::Omarchy => "omarchy",
@@ -85,6 +87,16 @@ pub enum Command {
     Automations {
         #[command(subcommand)]
         action: AutomationsCommand,
+    },
+    /// Bring an app forward when one of its notifications is clicked
+    NotificationFocus {
+        #[command(subcommand)]
+        action: NotificationFocusCommand,
+    },
+    /// Save or restore settings, Hyprland settings, keybinds and flows
+    Backup {
+        #[command(subcommand)]
+        action: BackupCommand,
     },
     /// Remove everything Omarchist added outside its package (Hyprland
     /// hook, bar widget, flow launchers, settings); themes stay
@@ -120,6 +132,36 @@ pub enum CatalogCommand {
         /// The file to write the private key to
         #[arg(short, long)]
         out: PathBuf,
+    },
+}
+
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum NotificationFocusCommand {
+    /// Turn it on: save the setting, install the service and start it
+    On,
+    /// Turn it off: save the setting, stop the service and remove it
+    Off,
+    /// Say whether it is on and running
+    Status,
+    /// Watch for clicks until stopped; what the service itself runs
+    Run,
+}
+
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+pub enum BackupCommand {
+    /// Write a backup file
+    Export {
+        /// Where to write it (default: a dated file in the current folder)
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Replace the current settings, keybinds and flows with a backup's;
+    /// the current ones are saved to ~/.config/omarchist/backups first
+    Import {
+        file: PathBuf,
+        /// Import without asking
+        #[arg(short, long)]
+        yes: bool,
     },
 }
 
@@ -302,6 +344,8 @@ pub fn run_command(command: &Command) -> ExitCode {
                 },
         } => check(files, *json, *catalog),
         Command::Automations { action } => automations(action),
+        Command::NotificationFocus { action } => notification_focus(action),
+        Command::Backup { action } => backup(action),
         Command::Flow {
             action: FlowCommand::Export { name, output },
         } => export(name, output.as_ref()),
@@ -495,6 +539,94 @@ fn flow_history(name: &str, json: bool) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+fn notification_focus(action: &NotificationFocusCommand) -> ExitCode {
+    use crate::system::config::config_setup::update_settings;
+    use crate::system::notification_focus;
+    let set = |on: bool| {
+        // The Configuration page re-reads the service when settings.json
+        // changes, so the setting is saved after the service has changed.
+        notification_focus::apply(on)
+            .and_then(|()| update_settings(|s| s.focus_on_notification_click = on))
+    };
+    let result = match action {
+        NotificationFocusCommand::Run => notification_focus::run(),
+        NotificationFocusCommand::On => set(true).map(|()| {
+            println!("Clicking a notification now brings its app forward.");
+        }),
+        NotificationFocusCommand::Off => set(false).map(|()| {
+            println!("Notification focus is off.");
+        }),
+        NotificationFocusCommand::Status => {
+            println!(
+                "Notification focus is {}.",
+                match (
+                    notification_focus::is_enabled(),
+                    notification_focus::is_active()
+                ) {
+                    (true, true) => "on and running",
+                    (true, false) => "on but not running",
+                    (false, _) => "off",
+                }
+            );
+            Ok(())
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn backup(action: &BackupCommand) -> ExitCode {
+    use crate::system::backup;
+    let result = match action {
+        BackupCommand::Export { output } => {
+            let path = output
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(backup::export_file_name()));
+            backup::export_to(&path).map(|b| {
+                println!("Exported {} files to {}.", b.files.len(), path.display());
+            })
+        }
+        BackupCommand::Import { file, yes } => backup::read(file).and_then(|b| {
+            if !*yes {
+                eprint!(
+                    "Replace your settings, Hyprland settings and keybinds, and {} flows, \
+                     with the {} files in this backup? [y/N] ",
+                    b.files.keys().filter(|p| p.starts_with("flows/")).count(),
+                    b.files.len()
+                );
+                let mut answer = String::new();
+                let _ = std::io::stdin().read_line(&mut answer);
+                if !matches!(answer.trim(), "y" | "Y" | "yes") {
+                    println!("Nothing imported.");
+                    return Ok(());
+                }
+            }
+            let report = backup::import(&b)?;
+            println!(
+                "Imported {} files. The previous ones are in {}.",
+                report.files,
+                report.previous.display()
+            );
+            if let Some(errors) = report.hyprland_errors {
+                eprintln!("Hyprland reported:\n{errors}");
+            }
+            Ok(())
+        }),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn automations(action: &AutomationsCommand) -> ExitCode {
@@ -973,6 +1105,13 @@ mod tests {
     fn test_parse_flows_view() {
         let args = CliArgs::parse_from(["omarchist", "--view", "flows"]);
         assert_eq!(args.view, Some(ViewOption::Flows));
+        assert_eq!(args.command, None);
+    }
+
+    #[test]
+    fn test_parse_plugins_view() {
+        let args = CliArgs::parse_from(["omarchist", "--view", "plugins"]);
+        assert_eq!(args.view, Some(ViewOption::Plugins));
         assert_eq!(args.command, None);
     }
 

@@ -46,6 +46,9 @@ pub struct SettingsConfig {
     /// last time.
     #[serde(alias = "gallery_author")]
     pub catalog_author: String,
+    /// Clicking a notification brings the app that sent it forward
+    /// (`notification_focus`, a service that follows this setting).
+    pub focus_on_notification_click: bool,
 }
 
 impl Default for SettingsConfig {
@@ -62,6 +65,7 @@ impl Default for SettingsConfig {
             bar_widget: false,
             catalog_count_installs: true,
             catalog_author: String::new(),
+            focus_on_notification_click: false,
         }
     }
 }
@@ -74,6 +78,36 @@ pub struct Metadata {
     /// The page shown last, for `startup_page = "last"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_page: Option<String>,
+    /// The last windowed bounds and window mode, in logical pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_geometry: Option<WindowGeometry>,
+}
+
+/// A serializable copy of GPUI's `WindowBounds`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowGeometry {
+    /// `windowed`, `maximized`, or `fullscreen`.
+    pub mode: String,
+    /// Whether the compositor had the window floating.
+    #[serde(default)]
+    pub floating: bool,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl WindowGeometry {
+    /// Whether the saved rectangle is safe to offer back to GPUI.
+    pub fn is_valid(&self) -> bool {
+        matches!(self.mode.as_str(), "windowed" | "maximized" | "fullscreen")
+            && self.x.is_finite()
+            && self.y.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0
+    }
 }
 
 pub const FONT_SIZES: &[&str] = &["small", "medium", "large"];
@@ -228,6 +262,20 @@ pub fn remember_last_page(page: &str) -> Result<()> {
         return Ok(());
     }
     schema.metadata.last_page = Some(page.to_string());
+    save_settings(&schema)
+}
+
+/// Records the geometry the next Omarchist window should restore.
+pub fn remember_window_geometry(geometry: WindowGeometry) -> Result<()> {
+    if !geometry.is_valid() {
+        return Ok(());
+    }
+    let mut schema = read_settings()?;
+    if schema.metadata.window_geometry.as_ref() == Some(&geometry) {
+        return Ok(());
+    }
+    schema.metadata.window_geometry = Some(geometry);
+    schema.metadata.last_modified = Utc::now().to_rfc3339();
     save_settings(&schema)
 }
 
@@ -551,6 +599,38 @@ mod tests {
         let schema: SettingsSchema = serde_json::from_str(&content).unwrap();
         let expected = serde_json::to_value(SettingsConfig::default()).unwrap();
         assert_eq!(serde_json::to_value(&schema.settings).unwrap(), expected);
+    }
+
+    #[test]
+    fn remembered_window_geometry_is_typed_and_checked_before_use() {
+        let valid = WindowGeometry {
+            mode: "windowed".into(),
+            floating: true,
+            x: 20.0,
+            y: 30.0,
+            width: 900.0,
+            height: 700.0,
+        };
+        assert!(valid.is_valid());
+
+        let mut invalid = valid.clone();
+        invalid.mode = "torn".into();
+        assert!(!invalid.is_valid());
+        invalid = valid.clone();
+        invalid.width = f32::NAN;
+        assert!(!invalid.is_valid());
+        invalid.width = 100.0;
+        assert!(invalid.is_valid());
+        invalid.width = 0.0;
+        assert!(!invalid.is_valid());
+
+        let metadata: Metadata = serde_json::from_value(json!({
+            "window_geometry": valid,
+            "created_at": "created",
+            "last_modified": "modified"
+        }))
+        .unwrap();
+        assert_eq!(metadata.window_geometry, Some(valid));
     }
 
     #[test]

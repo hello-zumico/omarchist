@@ -11,7 +11,8 @@
 		"notify_flows": false,
 		"bar_widget": false,
 		"catalog_count_installs": true,
-		"catalog_author": ""
+		"catalog_author": "",
+		"focus_on_notification_click": false
 	},
 	"metadata": {
 		"created_at": "{{CREATED_AT}}",
